@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Tito & Smartik Adventure</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #222;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background-color: #44b044; /* Колір трави за замовчуванням */
+        }
+
+        /* Екран старту */
+        #overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            color: white;
+            text-align: center;
+        }
+
+        #start-btn {
+            padding: 15px 40px;
+            font-size: 24px;
+            background: #ffcc00;
+            border: none;
+            border-radius: 30px;
+            cursor: pointer;
+            font-weight: bold;
+            color: #333;
+            box-shadow: 0 4px 15px rgba(255, 204, 0, 0.4);
+            transition: transform 0.2s;
+        }
+
+        #start-btn:active {
+            transform: scale(0.95);
+        }
+
+        /* Повідомлення */
+        #ui-message {
+            position: absolute;
+            bottom: 10%;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 10px;
+            font-size: 18px;
+            display: none;
+            pointer-events: none;
+            z-index: 50;
+        }
+
+        /* Відео */
+        #video-player {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: none;
+            z-index: 200;
+        }
+
+        /* Мобільне керування */
+        #joystick-container {
+            position: absolute;
+            bottom: 40px;
+            left: 40px;
+            width: 120px;
+            height: 120px;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 50%;
+            display: none;
+            z-index: 60;
+        }
+
+        #joystick-knob {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 50px;
+            height: 50px;
+            background: rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+        }
+
+        #touch-area {
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 50%;
+            height: 100%;
+            z-index: 40;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="overlay">
+        <h1>Tito's Adventure</h1>
+        <p>Знайди машину та ключі у місті разом зі Смартіком!</p>
+        <button id="start-btn">ГРАТИ (Fullscreen)</button>
+        <p style="font-size: 14px; margin-top: 20px;">Керування: WASD + Миша або Джойстик</p>
+    </div>
+
+    <div id="ui-message"></div>
+
+    <video id="video-player" preload="auto">
+        <source src="Car.mp4" type="video/mp4">
+        Ваш браузер не підтримує відео.
+    </video>
+
+    <div id="joystick-container">
+        <div id="joystick-knob"></div>
+    </div>
+    <div id="touch-area"></div>
+</div>
+
+<script>
+/**
+ * ГРА: ПРИГОДА ТІТО
+ * 2D Open World Engine
+ */
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const startBtn = document.getElementById('start-btn');
+const uiMsg = document.getElementById('ui-message');
+const videoPlayer = document.getElementById('video-player');
+const joystick = document.getElementById('joystick-container');
+const knob = document.getElementById('joystick-knob');
+const touchArea = document.getElementById('touch-area');
+
+// Конфігурація світу
+const WORLD_SIZE = 4000;
+const GRID_SIZE = 100;
+const PLAYER_SPEED = 5;
+const ROTATION_SPEED = 0.05;
+
+// Стан гри
+let gameState = {
+    started: false,
+    hasKeys: false,
+    carFound: false,
+    isMobile: false,
+    player: {
+        x: 2000,
+        y: 2000,
+        angle: 0,
+        radius: 20
+    },
+    smartik: {
+        x: 1950,
+        y: 1950,
+        angle: 0,
+        img: new Image(),
+        loaded: false,
+        distanceToFollow: 60,
+        speed: 4.5
+    },
+    keys: {
+        x: 0,
+        y: 0,
+        collected: false,
+        radius: 25
+    },
+    car: {
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 70,
+        radius: 60
+    },
+    buildings: [],
+    input: {
+        w: false, a: false, s: false, d: false,
+        touchX: 0, touchY: 0,
+        joystickActive: false,
+        joyX: 0, joyY: 0
+    }
+};
+
+// Завантаження ресурсів
+gameState.smartik.img.src = 'Smartik.png';
+gameState.smartik.img.onload = () => { gameState.smartik.loaded = true; };
+
+// Ініціалізація об'єктів
+function initWorld() {
+    // Рандомна позиція машини
+    gameState.car.x = 2200 + (Math.random() * 600 - 300);
+    gameState.car.y = 2200 + (Math.random() * 600 - 300);
+
+    // Ключі неподалік від машини (300-500 пікселів)
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 400 + Math.random() * 200;
+    gameState.keys.x = gameState.car.x + Math.cos(angle) * dist;
+    gameState.keys.y = gameState.car.y + Math.sin(angle) * dist;
+
+    // Створення міста (будинки)
+    for(let i=0; i<60; i++) {
+        let bx, by;
+        let valid = false;
+        while(!valid) {
+            bx = Math.random() * (WORLD_SIZE - 200) + 100;
+            by = Math.random() * (WORLD_SIZE - 200) + 100;
+            
+            // Не ставити будинки на гравця, машину чи ключі
+            const distP = Math.hypot(bx - gameState.player.x, by - gameState.player.y);
+            const distC = Math.hypot(bx - gameState.car.x, by - gameState.car.y);
+            const distK = Math.hypot(bx - gameState.keys.x, by - gameState.keys.y);
+            
+            if(distP > 200 && distC > 150 && distK > 100) valid = true;
+        }
+        gameState.buildings.push({
+            x: bx,
+            y: by,
+            w: 80 + Math.random() * 100,
+            h: 80 + Math.random() * 100,
+            color: `hsl(${Math.random() * 360}, 30%, 50%)`
+        });
+    }
+}
+
+// Керування
+function setupControls() {
+    window.addEventListener('keydown', e => {
+        if(e.code === 'KeyW') gameState.input.w = true;
+        if(e.code === 'KeyS') gameState.input.s = true;
+        if(e.code === 'KeyA') gameState.input.a = true;
+        if(e.code === 'KeyD') gameState.input.d = true;
+    });
+
+    window.addEventListener('keyup', e => {
+        if(e.code === 'KeyW') gameState.input.w = false;
+        if(e.code === 'KeyS') gameState.input.s = false;
+        if(e.code === 'KeyA') gameState.input.a = false;
+        if(e.code === 'KeyD') gameState.input.d = false;
+    });
+
+    // Обертання камери мишкою
+    window.addEventListener('mousemove', e => {
+        if(!gameState.isMobile && gameState.started) {
+            gameState.player.angle += e.movementX * 0.005;
+        }
+    });
+
+    // Взаємодія
+    const interact = () => {
+        if(!gameState.started) return;
+
+        // Перевірка машини
+        const distToCar = Math.hypot(gameState.player.x - gameState.car.x, gameState.player.y - gameState.car.y);
+        if(distToCar < 100) {
+            if(!gameState.hasKeys) {
+                showMessage("Немає ключів. Пошукай їх неподалік!");
+            } else {
+                startFinalSequence();
+            }
+        }
+
+        // Перевірка ключів
+        if(!gameState.hasKeys) {
+            const distToKeys = Math.hypot(gameState.player.x - gameState.keys.x, gameState.player.y - gameState.keys.y);
+            if(distToKeys < 60) {
+                gameState.hasKeys = true;
+                gameState.keys.collected = true;
+                showMessage("Ключі знайдені! Тепер мерщій до машини.");
+            }
+        }
+    };
+
+    window.addEventListener('mousedown', interact);
+
+    // Мобільне керування (Джойстик)
+    joystick.addEventListener('touchstart', e => {
+        gameState.input.joystickActive = true;
+        handleJoystick(e.touches[0]);
+    });
+
+    window.addEventListener('touchmove', e => {
+        if(gameState.input.joystickActive) {
+            for(let t of e.touches) {
+                if(t.clientX < window.innerWidth / 2) handleJoystick(t);
+            }
+        }
+        // Права частина - обертання
+        for(let t of e.touches) {
+            if(t.clientX > window.innerWidth / 2) {
+                if(gameState.lastTouchX) {
+                    let diff = t.clientX - gameState.lastTouchX;
+                    gameState.player.angle += diff * 0.01;
+                }
+                gameState.lastTouchX = t.clientX;
+            }
+        }
+    });
+
+    window.addEventListener('touchend', e => {
+        gameState.input.joystickActive = false;
+        gameState.input.joyX = 0;
+        gameState.input.joyY = 0;
+        knob.style.transform = `translate(-50%, -50%)`;
+        gameState.lastTouchX = null;
+        
+        // Тап для взаємодії (якщо не джойстик)
+        if(e.changedTouches[0].clientX > window.innerWidth / 2) {
+            interact();
+        }
+    });
+}
+
+function handleJoystick(touch) {
+    const rect = joystick.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    let dx = touch.clientX - centerX;
+    let dy = touch.clientY - centerY;
+    const dist = Math.min(Math.hypot(dx, dy), 50);
+    const angle = Math.atan2(dy, dx);
+    
+    gameState.input.joyX = Math.cos(angle) * (dist / 50);
+    gameState.input.joyY = Math.sin(angle) * (dist / 50);
+
+    knob.style.transform = `translate(calc(-50% + ${Math.cos(angle)*dist}px), calc(-50% + ${Math.sin(angle)*dist}px))`;
+}
+
+function showMessage(text) {
+    uiMsg.innerText = text;
+    uiMsg.style.display = 'block';
+    setTimeout(() => { uiMsg.style.display = 'none'; }, 3000);
+}
+
+function startFinalSequence() {
+    videoPlayer.style.display = 'block';
+    videoPlayer.play();
+    videoPlayer.onended = () => {
+        window.location.href = "https://platon-lab.github.io/Beach/";
+    };
+}
+
+// Оновлення логіки
+function update() {
+    if(!gameState.started) return;
+
+    const p = gameState.player;
+
+    // Рух гравця (ПК)
+    let vx = 0;
+    let vy = 0;
+    if(gameState.input.w) {
+        vx += Math.cos(p.angle) * PLAYER_SPEED;
+        vy += Math.sin(p.angle) * PLAYER_SPEED;
+    }
+    if(gameState.input.s) {
+        vx -= Math.cos(p.angle) * PLAYER_SPEED;
+        vy -= Math.sin(p.angle) * PLAYER_SPEED;
+    }
+    if(gameState.input.a) {
+        vx += Math.cos(p.angle - Math.PI/2) * PLAYER_SPEED;
+        vy += Math.sin(p.angle - Math.PI/2) * PLAYER_SPEED;
+    }
+    if(gameState.input.d) {
+        vx += Math.cos(p.angle + Math.PI/2) * PLAYER_SPEED;
+        vy += Math.sin(p.angle + Math.PI/2) * PLAYER_SPEED;
+    }
+
+    // Рух гравця (Мобільний Джойстик)
+    if(gameState.input.joyX !== 0 || gameState.input.joyY !== 0) {
+        // Джойстик відносно камери
+        const forwardX = Math.cos(p.angle);
+        const forwardY = Math.sin(p.angle);
+        const rightX = Math.cos(p.angle + Math.PI/2);
+        const rightY = Math.sin(p.angle + Math.PI/2);
+
+        vx = (forwardX * -gameState.input.joyY + rightX * gameState.input.joyX) * PLAYER_SPEED;
+        vy = (forwardY * -gameState.input.joyY + rightY * gameState.input.joyX) * PLAYER_SPEED;
+    }
+
+    // Колізії з межами світу та будівлями
+    let nextX = p.x + vx;
+    let nextY = p.y + vy;
+
+    if(nextX < 50 || nextX > WORLD_SIZE - 50) vx = 0;
+    if(nextY < 50 || nextY > WORLD_SIZE - 50) vy = 0;
+
+    // Спрощена перевірка колізій з будинками
+    gameState.buildings.forEach(b => {
+        if(nextX > b.x && nextX < b.x + b.w && nextY > b.y && nextY < b.y + b.h) {
+            vx = 0; vy = 0;
+        }
+    });
+
+    p.x += vx;
+    p.y += vy;
+
+    // Логіка Смартіка (слідування)
+    const s = gameState.smartik;
+    const distToPlayer = Math.hypot(p.x - s.x, p.y - s.y);
+    
+    if(distToPlayer > s.distanceToFollow) {
+        const sAngle = Math.atan2(p.y - s.y, p.x - s.x);
+        s.angle = sAngle;
+        s.x += Math.cos(sAngle) * s.speed;
+        s.y += Math.sin(sAngle) * s.speed;
+    }
+}
+
+// Малювання
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const p = gameState.player;
+    const centerX = canvas.width / 2;
+    const centerY = canvas.height / 2;
+
+    ctx.save();
+    // Камера: центруємо на гравці та обертаємо світ навколо нього (ефект 1-ї особи)
+    ctx.translate(centerX, centerY);
+    ctx.rotate(-p.angle - Math.PI/2);
+    ctx.translate(-p.x, -p.y);
+
+    // Малюємо землю (сітка)
+    ctx.strokeStyle = "rgba(255,255,255,0.1)";
+    ctx.beginPath();
+    for(let i=0; i<=WORLD_SIZE; i+=GRID_SIZE) {
+        ctx.moveTo(i, 0); ctx.lineTo(i, WORLD_SIZE);
+        ctx.moveTo(0, i); ctx.lineTo(WORLD_SIZE, i);
+    }
+    ctx.stroke();
+
+    // Малюємо будівлі
+    gameState.buildings.forEach(b => {
+        ctx.fillStyle = b.color;
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(b.x, b.y, b.w, b.h);
+    });
+
+    // Малюємо Машину
+    ctx.save();
+    ctx.translate(gameState.car.x, gameState.car.y);
+    ctx.fillStyle = "#e74c3c";
+    ctx.fillRect(-gameState.car.width/2, -gameState.car.height/2, gameState.car.width, gameState.car.height);
+    // Вікна
+    ctx.fillStyle = "#3498db";
+    ctx.fillRect(10, -gameState.car.height/2 + 10, 30, gameState.car.height - 20);
+    ctx.restore();
+
+    // Малюємо Ключі (якщо не зібрані)
+    if(!gameState.keys.collected) {
+        ctx.save();
+        ctx.translate(gameState.keys.x, gameState.keys.y);
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, 0, Math.PI*2);
+        ctx.fillStyle = "gold";
+        ctx.fill();
+        ctx.strokeStyle = "white";
+        ctx.stroke();
+        // Блик
+        ctx.fillStyle = "rgba(255,255,255,0.8)";
+        ctx.font = "12px Arial";
+        ctx.fillText("КЛЮЧІ", -20, -15);
+        ctx.restore();
+    }
+
+    // Малюємо Смартіка
+    if(gameState.smartik.loaded) {
+        ctx.save();
+        ctx.translate(gameState.smartik.x, gameState.smartik.y);
+        ctx.rotate(gameState.smartik.angle + Math.PI/2);
+        // Малюємо картинку
+        ctx.drawImage(gameState.smartik.img, -30, -30, 60, 60);
+        // Підпис
+        ctx.rotate(-gameState.smartik.angle - Math.PI/2);
+        ctx.fillStyle = "white";
+        ctx.font = "bold 14px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("Smartik", 0, -40);
+        ctx.restore();
+    } else {
+        // Заглушка, якщо картинка не завантажилась
+        ctx.fillStyle = "orange";
+        ctx.beginPath();
+        ctx.arc(gameState.smartik.x, gameState.smartik.y, 25, 0, Math.PI*2);
+        ctx.fill();
+    }
+
+    ctx.restore();
+
+    // UI Оверлей (міні-мапа або вказівник)
+    drawUI();
+}
+
+function drawUI() {
+    // Вказівник напрямку до машини
+    const dx = gameState.car.x - gameState.player.x;
+    const dy = gameState.car.y - gameState.player.y;
+    const angleToCar = Math.atan2(dy, dx) - gameState.player.angle;
+    
+    ctx.save();
+    ctx.translate(canvas.width - 60, 60);
+    ctx.rotate(angleToCar);
+    ctx.beginPath();
+    ctx.moveTo(15, 0);
+    ctx.lineTo(-10, 10);
+    ctx.lineTo(-10, -10);
+    ctx.closePath();
+    ctx.fillStyle = "red";
+    ctx.fill();
+    ctx.restore();
+    
+    ctx.fillStyle = "white";
+    ctx.font = "12px Arial";
+    ctx.textAlign = "right";
+    ctx.fillText("МАШИНА ТУТ", canvas.width - 20, 90);
+}
+
+// Головний цикл
+function gameLoop() {
+    update();
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+
+// Запуск
+window.onload = () => {
+    resize();
+    initWorld();
+    setupControls();
+
+    startBtn.addEventListener('click', () => {
+        gameState.started = true;
+        overlay.style.display = 'none';
+        
+        // Спроба повного екрану
+        if (document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch(() => {});
+        }
+
+        // Перевірка мобілки для UI
+        if(/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)) {
+            gameState.isMobile = true;
+            joystick.style.display = 'block';
+            touchArea.style.display = 'block';
+        }
+    });
+
+    window.addEventListener('resize', resize);
+    requestAnimationFrame(gameLoop);
+};
+
+function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+
+</script>
+</body>
+</html>
